@@ -433,6 +433,7 @@
     }
     $app.innerHTML = `
       <input class="search" id="search" placeholder="🔍 Поиск по вопросам и ответам" value="${esc(searchText)}">
+      <a class="btn block mt" href="#/glossary">📚 Глоссарий: ${GLOSSARY.terms.length} терминов с объяснениями</a>
       <div class="seg mt">
         <button data-seg="groups" class="${topicsSeg === "groups" ? "on" : ""}">Темы</button>
         <button data-seg="fav" class="${topicsSeg === "fav" ? "on" : ""}">★ Избранное ${favs.length || ""}</button>
@@ -990,8 +991,38 @@
       case "task": return viewTask(arg);
       case "interview": return viewInterview();
       case "progress": return viewProgress();
+      case "glossary": return viewGlossary(arg);
       default: return viewLearn();
     }
+  }
+
+  // Термины из глоссария становятся кликабельными во всех текстах
+  function linkTerms() {
+    $app.querySelectorAll(".md:not([data-g]), .q:not([data-g])").forEach((el) => {
+      el.dataset.g = "1";
+      if (!el.closest(".glossary-body")) GLOSSARY.link(el);
+    });
+  }
+
+  let glossSearch = "";
+  function viewGlossary(openId) {
+    setTab("topics");
+    setHeader("Глоссарий", true);
+    const t = glossSearch.trim().toLowerCase();
+    const all = GLOSSARY.terms.slice().sort((a, b) => a.title.localeCompare(b.title, "ru"));
+    const list = t ? all.filter((x) => (x.title + " " + x.aliases.join(" ") + " " + x.body).toLowerCase().includes(t)) : all;
+    $app.innerHTML = `
+      <input class="search" id="gsearch" placeholder="🔍 Найти термин" value="${esc(glossSearch)}">
+      <p class="small muted">Терминов: ${all.length}. В уроках, карточках и теории термины подчёркнуты пунктиром: нажмите, чтобы увидеть объяснение.</p>
+      <div class="card">${list.map((x) => `<details class="gloss" id="${x.id}" ${x.id === openId ? "open" : ""}>
+          <summary>${esc(x.title)}</summary><div class="md">${MD.render(x.body)}</div>
+        </details>`).join("") || '<p class="muted">Ничего не найдено</p>'}</div>`;
+    const input = $app.querySelector("#gsearch");
+    input.oninput = () => {
+      glossSearch = input.value; const pos = input.selectionStart;
+      viewGlossary(); const i2 = $app.querySelector("#gsearch"); i2.focus(); i2.setSelectionRange(pos, pos);
+    };
+    if (openId) { const el = document.getElementById(openId); if (el) setTimeout(() => el.scrollIntoView({ block: "start" }), 0); }
   }
 
   $back.onclick = () => (history.length > 1 ? history.back() : go("#/topics"));
@@ -1002,6 +1033,9 @@
     ABY = Object.fromEntries(ACAD.map((l) => [l.id, l]));
     QBY = Object.fromEntries(Q.map((q) => [q.id, q]));
     TBY = Object.fromEntries(TASKS.map((t) => [t.id, t]));
+    GLOSSARY.init(d.glossary);
+    GLOSSARY.lessonHref = (raw) => { const r = DATA.lessonRef(raw, ""); return ABY[r.id] ? "#/lesson/" + r.id : null; };
+    new MutationObserver(linkTerms).observe($app, { childList: true, subtree: true });
     route();
   }).catch((e) => {
     $app.innerHTML = `<div class="card"><b>Не удалось загрузить данные</b><p class="muted">${esc(e.message)}</p></div>`;

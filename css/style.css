@@ -118,3 +118,12 @@ input.search, select { width: 100%; background: var(--bg3); border: 1px solid va
 .mt { margin-top: 12px; } .mb0 { margin-bottom: 0; }
 [data-mc]:disabled, [data-q]:disabled { opacity: 1; color: var(--text); }
 .lesson-link { display: flex; justify-content: flex-start; text-align: left; text-decoration: none; color: var(--accent); width: 100%; white-space: normal; }
+.term { display: inline; border: 0; padding: 0; margin: 0; background: none; color: inherit; font: inherit;
+  text-decoration: underline dotted var(--accent); text-decoration-thickness: 2px; text-underline-offset: 3px; cursor: help; }
+.term-sheet { position: fixed; left: 8px; right: 8px; bottom: calc(70px + env(safe-area-inset-bottom)); z-index: 60;
+  max-height: 55vh; overflow: auto; background: var(--bg2); border: 1px solid var(--accent); border-radius: 16px;
+  padding: 14px 16px; box-shadow: 0 10px 40px rgba(0,0,0,.6); }
+.term-title { font-size: 17px; }
+.gloss { border-bottom: 1px solid var(--line); padding: 10px 0; }
+.gloss summary { font-weight: 600; cursor: pointer; }
+.gloss[open] summary { color: var(--accent); }

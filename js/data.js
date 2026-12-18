@@ -10,6 +10,7 @@
     { id: "cicd", title: "CI/CD, Docker, Git", icon: "⚙️" },
     { id: "network", title: "Сеть, Linux, архитектура", icon: "🌐" },
     { id: "sql", title: "SQL", icon: "🗄️" },
+    { id: "systems", title: "Системы и данные", icon: "🧩" },
     { id: "lead", title: "Процессы и лидерство", icon: "🧭" },
     { id: "faang", title: "FAANG и big tech", icon: "🏢" },
   ];
@@ -134,19 +135,20 @@
   }
 
   async function load() {
-    const [qTexts, tTexts, tasksText, testingText, aTexts] = await Promise.all([
+    const [qTexts, tTexts, tasksText, testingText, glossaryText, aTexts] = await Promise.all([
       Promise.all(GROUPS.map((g) => fetchText(`data/questions/${g.id}.md`))),
       Promise.all(GROUPS.map((g) => fetchText(`data/theory/${g.id}.md`).catch(() => ""))),
       fetchText("data/tasks.md"),
       fetchText("data/testing.md").catch(() => ""),
+      fetchText("data/glossary.md").catch(() => ""),
       Promise.all(GROUPS.map((g) => fetchText(`data/academy/${g.id}.md`).catch(() => ""))),
     ]);
     const academy = GROUPS.flatMap((g, i) => parseAcademy(aTexts[i], g.id));
     const questions = GROUPS.flatMap((g, i) => parseQuestions(qTexts[i], g.id));
     const theory = Object.fromEntries(GROUPS.map((g, i) => [g.id, tTexts[i]]));
     const tasks = parseTasks(tasksText).concat(parseTasks(testingText));
-    return { questions, theory, tasks, academy };
+    return { questions, theory, tasks, academy, glossary: glossaryText };
   }
 
-  window.DATA = { GROUPS, LEVELS, load, parseQuestions, parseTasks, parseAcademy };
+  window.DATA = { GROUPS, LEVELS, load, lessonRef, parseQuestions, parseTasks, parseAcademy };
 })();

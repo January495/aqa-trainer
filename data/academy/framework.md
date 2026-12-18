@@ -271,3 +271,384 @@ def request(self, method, path, **kw):
 - [ ] Никогда не менять
 - [ ] Заморозить тестирование на время миграции
 > Так защита от регрессий не пропадает ни на день.
+
+# Урок: Практикум: свой фреймворк на pytest + Playwright с нуля
+
+Этот урок нужно не просто прочитать, а повторить руками на компьютере. За вечер у вас будет рабочий проект с UI- и API-тестами, Page Object, фикстурами, отчётом и CI. Его же можно показать на собеседовании как пример кода.
+
+Тренируемся на публичных демо-сайтах, которые сделаны специально для практики: **saucedemo.com** (интернет-магазин, логин `standard_user`, пароль `secret_sauce`) и **jsonplaceholder.typicode.com** (фейковое REST API). Публичные сайты иногда меняются; если что-то не совпадает, поправьте локатор: это тоже полезная практика.
+
+## Шаг 1. Окружение
+
+```bash
+mkdir shop-tests && cd shop-tests
+python -m venv .venv
+# Windows: .venv\Scripts\activate     macOS/Linux: source .venv/bin/activate
+pip install pytest pytest-playwright requests pydantic pytest-xdist allure-pytest
+playwright install chromium
+pip freeze > requirements.txt
+git init
+```
+
+`pytest-playwright` это официальный плагин: он даёт готовые фикстуры `browser`, `context`, `page` и опции командной строки `--headed`, `--browser`, `--base-url`, `--tracing`.
+
+## Шаг 2. Структура проекта
+
+```
+shop-tests/
+├── pytest.ini
+├── requirements.txt
+├── conftest.py            # общие фикстуры
+├── config.py              # настройки из переменных окружения
+├── pages/                 # Page Object
+│   ├── base_page.py
+│   ├── login_page.py
+│   └── inventory_page.py
+├── api/
+│   ├── client.py          # обёртка над requests
+│   └── models.py          # pydantic-модели ответов
+├── tests/
+│   ├── ui/
+│   │   ├── test_login.py
+│   │   └── test_cart.py
+│   └── api/
+│       └── test_posts.py
+└── .github/workflows/tests.yml
+```
+
+Правило: тесты описывают **что** проверяем, Page Object и клиент API знают **как** это сделать.
+
+## Шаг 3. Конфиг
+
+```python
+# config.py
+import os
+
+BASE_URL = os.getenv("BASE_URL", "https://www.saucedemo.com")
+API_URL = os.getenv("API_URL", "https://jsonplaceholder.typicode.com")
+USER = os.getenv("SHOP_USER", "standard_user")
+PASSWORD = os.getenv("SHOP_PASSWORD", "secret_sauce")
+```
+
+Настоящие пароли в коде не хранят: в CI их передают через секреты.
+
+```ini
+# pytest.ini
+[pytest]
+testpaths = tests
+addopts = -ra --tracing=retain-on-failure --screenshot=only-on-failure
+markers =
+    smoke: самые важные проверки
+    api: тесты API
+```
+
+`--tracing=retain-on-failure` сохраняет трейс только упавших тестов в папку `test-results`. Его потом открывают командой `playwright show-trace`.
+
+## Шаг 4. Page Object
+
+```python
+# pages/base_page.py
+from playwright.sync_api import Page
+
+
+class BasePage:
+    path = "/"
+
+    def __init__(self, page: Page):
+        self.page = page
+
+    def open(self):
+        self.page.goto(self.path)
+        return self
+```
+
+```python
+# pages/login_page.py
+from playwright.sync_api import expect
+from pages.base_page import BasePage
+
+
+class LoginPage(BasePage):
+    path = "/"
+
+    def __init__(self, page):
+        super().__init__(page)
+        self.username = page.locator("[data-test='username']")
+        self.password = page.locator("[data-test='password']")
+        self.submit = page.locator("[data-test='login-button']")
+        self.error = page.locator("[data-test='error']")
+
+    def login(self, user, password):
+        self.username.fill(user)
+        self.password.fill(password)
+        self.submit.click()
+```
+
+```python
+# pages/inventory_page.py
+from pages.base_page import BasePage
+
+
+class InventoryPage(BasePage):
+    path = "/inventory.html"
+
+    def __init__(self, page):
+        super().__init__(page)
+        self.title = page.locator("[data-test='title']")
+        self.cart_badge = page.locator("[data-test='shopping-cart-badge']")
+
+    def add_to_cart(self, product_name):
+        item = self.page.locator("[data-test='inventory-item']").filter(has_text=product_name)
+        item.get_by_role("button", name="Add to cart").click()
+```
+
+Заметьте: в Page Object нет `assert`. Он возвращает локаторы и выполняет действия, а проверяет тест.
+
+## Шаг 5. Фикстуры
+
+```python
+# conftest.py
+import pytest
+import config
+from pages.login_page import LoginPage
+from pages.inventory_page import InventoryPage
+from api.client import ApiClient
+
+
+@pytest.fixture(scope="session")
+def base_url():
+    return config.BASE_URL          # pytest-playwright подставит его в page.goto("/")
+
+
+@pytest.fixture
+def login_page(page):
+    return LoginPage(page).open()
+
+
+@pytest.fixture
+def inventory(login_page):
+    login_page.login(config.USER, config.PASSWORD)
+    return InventoryPage(login_page.page)
+
+
+@pytest.fixture(scope="session")
+def api():
+    client = ApiClient(config.API_URL)
+    yield client
+    client.close()
+```
+
+Фикстура `inventory` строится поверх `login_page`: тест корзины сразу получает залогиненного пользователя. Если логин станет медленным, его можно заменить на storage state, не трогая тесты.
+
+## Шаг 6. UI-тесты
+
+```python
+# tests/ui/test_login.py
+import pytest
+from playwright.sync_api import expect
+import config
+
+
+@pytest.mark.smoke
+def test_successful_login(inventory):
+    expect(inventory.title).to_have_text("Products")
+
+
+@pytest.mark.parametrize("user, password, message", [
+    ("locked_out_user", "secret_sauce", "Sorry, this user has been locked out."),
+    ("standard_user", "wrong", "Username and password do not match"),
+    ("", "", "Username is required"),
+])
+def test_login_errors(login_page, user, password, message):
+    login_page.login(user, password)
+    expect(login_page.error).to_contain_text(message)
+```
+
+```python
+# tests/ui/test_cart.py
+from playwright.sync_api import expect
+
+
+def test_add_two_items_to_cart(inventory):
+    inventory.add_to_cart("Sauce Labs Backpack")
+    inventory.add_to_cart("Sauce Labs Bike Light")
+    expect(inventory.cart_badge).to_have_text("2")
+```
+
+Запуск:
+
+```bash
+pytest                     # всё
+pytest -m smoke --headed   # только smoke и с окном браузера
+pytest -n 4                # параллельно в 4 процесса
+```
+
+## Шаг 7. API-клиент, модели и тесты
+
+```python
+# api/client.py
+import requests
+
+
+class ApiClient:
+    def __init__(self, base_url):
+        self.base_url = base_url.rstrip("/")
+        self.session = requests.Session()
+        self.session.headers["Content-Type"] = "application/json"
+
+    def request(self, method, path, **kwargs):
+        kwargs.setdefault("timeout", 10)
+        return self.session.request(method, self.base_url + path, **kwargs)
+
+    def get_post(self, post_id):
+        return self.request("GET", f"/posts/{post_id}")
+
+    def create_post(self, title, body, user_id):
+        return self.request("POST", "/posts", json={"title": title, "body": body, "userId": user_id})
+
+    def close(self):
+        self.session.close()
+```
+
+```python
+# api/models.py
+from pydantic import BaseModel
+
+
+class Post(BaseModel):
+    id: int
+    userId: int
+    title: str
+    body: str
+```
+
+```python
+# tests/api/test_posts.py
+import pytest
+from api.models import Post
+
+pytestmark = pytest.mark.api
+
+
+def test_get_post_matches_schema(api):
+    resp = api.get_post(1)
+    assert resp.status_code == 200
+    post = Post.model_validate(resp.json())
+    assert post.id == 1
+
+
+def test_missing_post_returns_404(api):
+    assert api.get_post(999999).status_code == 404
+
+
+def test_create_post(api):
+    resp = api.create_post("Привет", "Текст", user_id=1)
+    assert resp.status_code == 201
+    data = resp.json()
+    assert data["title"] == "Привет"
+    assert "id" in data
+```
+
+JSONPlaceholder только имитирует запись: POST вернёт 201 и id, но данные не сохранятся. Для учебных тестов этого хватает.
+
+## Шаг 8. Отчёт Allure
+
+```bash
+pytest --alluredir=allure-results
+allure serve allure-results     # нужен установленный Allure CLI
+```
+
+Шаги в отчёте:
+
+```python
+import allure
+
+def test_checkout(inventory):
+    with allure.step("Добавить товар"):
+        inventory.add_to_cart("Sauce Labs Backpack")
+    with allure.step("Проверить счётчик корзины"):
+        expect(inventory.cart_badge).to_have_text("1")
+```
+
+## Шаг 9. CI в GitHub Actions
+
+```yaml
+# .github/workflows/tests.yml
+name: tests
+on: [push, pull_request]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: playwright install --with-deps chromium
+      - run: pytest -n 2
+        env:
+          SHOP_PASSWORD: ${{ secrets.SHOP_PASSWORD }}
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: traces
+          path: test-results/
+```
+
+Когда тест упадёт в CI, скачайте артефакт `traces` и откройте трейс: увидите каждый шаг, DOM и сеть.
+
+## Шаг 10. Чек-лист «фреймворк готов»
+
+- ☐ Тесты независимы и проходят в любом порядке и параллельно (`pytest -n 4`).
+- ☐ Нет `time.sleep`, только автоожидания и `expect`.
+- ☐ Локаторы через `data-test`, роли и подписи, а не через длинный CSS или XPath.
+- ☐ Page Object без `assert`; тесты без локаторов.
+- ☐ Настройки и секреты из переменных окружения.
+- ☐ Упавший тест оставляет трейс и скриншот.
+- ☐ Есть маркеры `smoke` и `api`, их можно запускать отдельно.
+- ☐ CI гоняет тесты на каждый PR.
+
+## Домашнее задание
+
+1. Добавьте тест оформления заказа целиком (корзина → checkout → «Thank you for your order!»).
+2. Вынесите логин в storage state: залогиньтесь один раз в фикстуре со `scope="session"`, сохраните `context.storage_state(path=...)` и создавайте контексты с ним.
+3. Добавьте тест сортировки товаров по цене и проверьте, что цены идут по возрастанию.
+4. Замокайте через `page.route` ответ с картинками товаров (верните 404) и проверьте, что страница не сломалась.
+5. Добавьте фикстуру, которая собирает `page.on("pageerror")` и падает, если на странице были JS-ошибки.
+
+?? Где в этом фреймворке должны быть проверки `expect` и `assert`?
+- [ ] В Page Object, чтобы не повторять их в тестах
+- [x] В тестах; Page Object только выполняет действия и отдаёт локаторы
+- [ ] В conftest.py
+- [ ] В config.py
+> Page Object знает «как», тест знает «что проверяем». Проверки внутри Page Object прячут смысл теста и мешают переиспользованию.
+
+?? Зачем в pytest.ini опция `--tracing=retain-on-failure`?
+- [ ] Чтобы ускорить прогон
+- [x] Чтобы сохранять трейсы только упавших тестов для разбора
+- [ ] Чтобы перезапускать упавшие тесты
+- [ ] Чтобы включить параллельный запуск
+> Трейс с каждым шагом, DOM и сетью сохраняется только там, где он нужен, и не занимает место для зелёных тестов.
+
+?? Почему пароль берётся через `os.getenv`, а не пишется в коде?
+- [ ] Так тесты работают быстрее
+- [x] Секреты не должны попадать в репозиторий; в CI их передают через секреты окружения
+- [ ] pytest не умеет читать строки из кода
+- [ ] Playwright требует переменные окружения
+> Код в репозитории видят многие и он хранится в истории вечно. Переменные окружения позволяют менять стенд и не светить секреты.
+
+?? Тест корзины принимает фикстуру `inventory`. Что произойдёт перед тестом?
+- [ ] Ничего, фикстура только объявлена
+- [x] Откроется страница логина (фикстура `login_page`), выполнится вход, и тест получит InventoryPage
+- [ ] Запустится API-клиент
+- [ ] Будет создан новый пользователь
+> Фикстуры строятся цепочкой: `inventory` зависит от `login_page`, а та от `page`. pytest вызывает их по порядку.
+
+?? Что делает `pytest -n 4` и что для этого нужно от тестов?
+- [ ] Повторяет каждый тест 4 раза; тесты должны быть быстрыми
+- [x] Запускает тесты в 4 процесса параллельно; тесты должны быть независимыми
+- [ ] Запускает только 4 первых теста
+- [ ] Запускает тесты в 4 браузерах
+> Плагин pytest-xdist распределяет тесты по процессам. Общие данные и зависимость от порядка сразу превратятся во флаки.
