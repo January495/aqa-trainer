@@ -26,6 +26,13 @@
     return h.toString(36);
   }
 
+  // "?> group: Title" or "?> Title" -> { id, group, title } (id совпадает с parseAcademy)
+  function lessonRef(raw, group) {
+    const m = raw.match(/^([a-z]+): (.+)$/);
+    const g = m ? m[1] : group, title = m ? m[2].trim() : raw;
+    return { id: "a-" + g + "-" + hash(title), group: g, title };
+  }
+
   function parseQuestions(text, group) {
     const out = [];
     let cur = null, inFence = false;
@@ -39,11 +46,13 @@
       }
       if (cur && !inFence && line.startsWith("?= ")) { cur.right = line.slice(3).trim(); continue; }
       if (cur && !inFence && line.startsWith("?- ")) { (cur.wrong = cur.wrong || []).push(line.slice(3).trim()); continue; }
+      if (cur && !inFence && line.startsWith("?> ")) { cur.lesson = line.slice(3).trim(); continue; }
       if (cur) cur.a.push(line);
     }
     if (cur) out.push(cur);
     return out.map((x) => ({
       group: x.group, level: x.level, q: x.q, a: x.a.join("\n").trim(), id: group + "-" + hash(x.q),
+      lesson: x.lesson ? lessonRef(x.lesson, group) : null,
       mc: x.right && x.wrong && x.wrong.length >= 3 ? { right: x.right, wrong: x.wrong.slice(0, 3) } : null,
     }));
   }
@@ -55,11 +64,11 @@
       const head = line.match(/^=== ([\w-]+) \| (.+?) \| (J|M|S|L)\s*$/);
       if (head) {
         if (cur) tasks.push(cur);
-        cur = { id: head[1], title: head[2], level: head[3], desc: [], starter: [], tests: [], hint: [], solution: [] };
+        cur = { id: head[1], title: head[2], level: head[3], desc: [], starter: [], tests: [], hint: [], solution: [], code: [], mutants: [] };
         section = "desc";
         continue;
       }
-      const sec = line.match(/^--- (starter|tests|hint|solution)\s*$/);
+      const sec = line.match(/^--- (starter|tests|hint|solution|code|mutants)\s*$/);
       if (sec && cur) { section = sec[1]; continue; }
       if (cur) cur[section].push(line);
     }
@@ -69,7 +78,23 @@
       id: t.id, title: t.title, level: t.level,
       desc: trim(t.desc), starter: trim(t.starter) + "\n", hint: trim(t.hint), solution: trim(t.solution) + "\n",
       tests: t.tests.map((s) => s.trim()).filter(Boolean),
+      kind: t.code.length ? "pytest" : "func",
+      code: t.code.length ? trim(t.code) + "\n" : "",
+      mutants: parseMutants(t.mutants),
     }));
+  }
+
+  // Мутанты: "+++ описание", затем пары "<<< было" / ">>> стало" (замена подстроки)
+  function parseMutants(lines) {
+    const out = [];
+    let cur = null, old = null;
+    for (const line of lines) {
+      if (line.startsWith("+++ ")) { cur = { desc: line.slice(4).trim(), pairs: [] }; out.push(cur); continue; }
+      if (!cur) continue;
+      if (line.startsWith("<<< ")) old = line.slice(4);
+      else if (line.startsWith(">>> ") || line === ">>>") { cur.pairs.push([old, line.slice(4)]); old = null; }
+    }
+    return out;
   }
 
   // Академия: "# Урок: Название", тело урока, затем вопросы "?? текст", варианты "- [ ]"/"- [x]", пояснение "> ..."
@@ -109,16 +134,17 @@
   }
 
   async function load() {
-    const [qTexts, tTexts, tasksText, aTexts] = await Promise.all([
+    const [qTexts, tTexts, tasksText, testingText, aTexts] = await Promise.all([
       Promise.all(GROUPS.map((g) => fetchText(`data/questions/${g.id}.md`))),
       Promise.all(GROUPS.map((g) => fetchText(`data/theory/${g.id}.md`).catch(() => ""))),
       fetchText("data/tasks.md"),
+      fetchText("data/testing.md").catch(() => ""),
       Promise.all(GROUPS.map((g) => fetchText(`data/academy/${g.id}.md`).catch(() => ""))),
     ]);
     const academy = GROUPS.flatMap((g, i) => parseAcademy(aTexts[i], g.id));
     const questions = GROUPS.flatMap((g, i) => parseQuestions(qTexts[i], g.id));
     const theory = Object.fromEntries(GROUPS.map((g, i) => [g.id, tTexts[i]]));
-    const tasks = parseTasks(tasksText);
+    const tasks = parseTasks(tasksText).concat(parseTasks(testingText));
     return { questions, theory, tasks, academy };
   }
 

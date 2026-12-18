@@ -2,6 +2,7 @@
 (function () {
   const BASE = window.PYODIDE_URL || "https://cdn.jsdelivr.net/npm/pyodide@314.0.8/";
   const RUN_TIMEOUT = 8000;
+  const PYTEST_TIMEOUT = 30000;
   let worker = null, ready = false, seq = 0;
   const pending = new Map();
 
@@ -26,6 +27,15 @@
   }
 
   function run(code, tests, onStart) {
+    return call({ type: "run", code, tests }, RUN_TIMEOUT, onStart);
+  }
+
+  // Тесты пользователя (pytest) против кода и мутантов
+  function runPytest(app, code, mutants, onStart) {
+    return call({ type: "pytest", app, code, mutants }, PYTEST_TIMEOUT, onStart);
+  }
+
+  function call(payload, limit, onStart) {
     if (!worker) spawn();
     const id = ++seq;
     return new Promise((resolve, reject) => {
@@ -35,11 +45,11 @@
           pending.delete(id);
           worker.terminate();
           worker = null;
-          reject(new Error(`Код выполнялся дольше ${RUN_TIMEOUT / 1000} с. Похоже на бесконечный цикл. Python будет перезапущен.`));
-        }, RUN_TIMEOUT);
+          reject(new Error(`Код выполнялся дольше ${limit / 1000} с. Похоже на бесконечный цикл. Python будет перезапущен.`));
+        }, limit);
       };
       pending.set(id, p);
-      worker.postMessage({ type: "run", id, code, tests, baseUrl: BASE });
+      worker.postMessage({ ...payload, id, baseUrl: BASE });
     });
   }
 
@@ -48,5 +58,5 @@
     if (!ready) worker.postMessage({ type: "warmup", baseUrl: BASE });
   }
 
-  window.RUNNER = { run, warmup, get ready() { return ready; } };
+  window.RUNNER = { run, runPytest, warmup, get ready() { return ready; } };
 })();

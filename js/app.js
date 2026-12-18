@@ -130,6 +130,7 @@
     const correct = l.quiz.filter((q, qi) => qs.answers[qi] !== undefined && q.options[qs.answers[qi]].ok).length;
     const finished = answered === l.quiz.length && l.quiz.length > 0;
     const nextLesson = ls[idx + 1];
+    const related = Q.filter((q) => q.lesson && q.lesson.id === id);
     const quizHtml = l.quiz.map((q, qi) => {
       const chosen = qs.answers[qi];
       return `<div class="card">
@@ -162,7 +163,14 @@
             ${nextLesson ? `<a class="btn primary" href="#/lesson/${nextLesson.id}">Следующий урок →</a>` : `<a class="btn primary" href="#/module/${l.group}">К списку уроков</a>`}
           </div>
         </div>` : ""}
-      ${!l.quiz.length && nextLesson ? `<a class="btn primary block" href="#/lesson/${nextLesson.id}">Следующий урок →</a>` : ""}`;
+      ${!l.quiz.length && nextLesson ? `<a class="btn primary block" href="#/lesson/${nextLesson.id}">Следующий урок →</a>` : ""}
+      ${related.length ? `<div class="card mt">
+          <div class="spread"><b>🃏 Вопросы с собесов по этому уроку: ${related.length}</b>
+          <button class="btn sm primary" id="drillLesson">Прогнать</button></div>
+          <div class="small muted mt">${related.map((q) => `<a href="#/q/${q.id}">${esc(q.q)}</a>`).join("<br>")}</div>
+        </div>` : ""}`;
+    const drill = $app.querySelector("#drillLesson");
+    if (drill) drill.onclick = () => { go("#/learn"); startSession(related); };
     $app.querySelectorAll("[data-q]").forEach((b) => b.onclick = () => {
       const qi = +b.dataset.q;
       qs.answers[qi] = +b.dataset.o;
@@ -282,7 +290,12 @@
         <button class="star" data-act="fav">${star(q.id)}</button>
       </div>
       <div class="q">${esc(q.q)}</div>
-      ${shown ? `<div class="answer md">${MD.render(q.a)}</div>` : ""}`;
+      ${shown ? `<div class="answer md">${MD.render(q.a)}</div>${lessonLink(q)}` : ""}`;
+  }
+
+  function lessonLink(q) {
+    if (!q.lesson || !ABY[q.lesson.id]) return "";
+    return `<a class="btn sm mt lesson-link" href="#/lesson/${q.lesson.id}">📖 Читать в уроке: ${esc(q.lesson.title)}</a>`;
   }
 
   function snoozeMenu(id) {
@@ -513,16 +526,24 @@
 
   // ---------- Задачи ----------
   let taskLevels = [];
+  let taskKind = "func";
   function viewTasks() {
     setTab("tasks");
     setHeader("Задачи на Python", false);
-    const list = TASKS.filter((t) => !taskLevels.length || taskLevels.includes(t.level));
-    const solved = TASKS.filter((t) => S().tasks[t.id] && S().tasks[t.id].solved).length;
+    const kindTasks = TASKS.filter((t) => t.kind === taskKind);
+    const list = kindTasks.filter((t) => !taskLevels.length || taskLevels.includes(t.level));
+    const solved = kindTasks.filter((t) => S().tasks[t.id] && S().tasks[t.id].solved).length;
     $app.innerHTML = `
       <div class="card">
-        <div class="spread"><h3 class="mb0">Решено ${solved} из ${TASKS.length}</h3></div>
-        <div class="mt">${bar([[solved / TASKS.length, "g"]])}</div>
-        <p class="small muted">Код выполняется прямо в браузере (Python через Pyodide). Первый запуск скачивает интерпретатор, примерно 10 МБ, дальше берётся из кеша.</p>
+        <div class="seg" id="kindSeg">
+          <button data-kind="func" class="${taskKind === "func" ? "on" : ""}">🧮 Алгоритмы</button>
+          <button data-kind="pytest" class="${taskKind === "pytest" ? "on" : ""}">🧪 Пишем тесты</button>
+        </div>
+        <div class="spread mt"><h3 class="mb0">Решено ${solved} из ${kindTasks.length}</h3></div>
+        <div class="mt">${bar([[solved / Math.max(1, kindTasks.length), "g"]])}</div>
+        <p class="small muted">${taskKind === "pytest"
+          ? "Вам дают код, вы пишете на него pytest-тесты. Потом тренажёр подсовывает «мутантов»: копии кода со спрятанными багами. Задача засчитана, когда ваши тесты проходят на нормальном коде и ловят каждого мутанта. Так проверяют, что тесты действительно что-то проверяют."
+          : "Код выполняется прямо в браузере (Python через Pyodide). Первый запуск скачивает интерпретатор, примерно 10 МБ, дальше берётся из кеша."}</p>
       </div>
       <div class="chips">${LEVELS.filter((l) => l.id !== "L").map((l) => `<button class="chip ${taskLevels.includes(l.id) ? "on" : ""}" data-l="${l.id}">${l.title}</button>`).join("")}</div>
       <div class="card">${list.map((t) => {
@@ -533,6 +554,7 @@
         </a>`;
       }).join("")}</div>`;
     $app.querySelectorAll("[data-l]").forEach((b) => b.onclick = () => { toggleIn(taskLevels, b.dataset.l); viewTasks(); });
+    $app.querySelectorAll("[data-kind]").forEach((b) => b.onclick = () => { taskKind = b.dataset.kind; viewTasks(); });
   }
 
   // Общий редактор задачи (используется и в задачах, и в собеседовании)
@@ -541,10 +563,12 @@
       <div class="card">
         <div class="row">${lvl(t.level)}<h3 class="mb0">${esc(t.title)}</h3></div>
         <div class="md">${MD.render(t.desc)}</div>
+        ${t.kind === "pytest" ? `<div class="small muted mt">Код, который тестируем (модуль <code>app</code>):</div><div class="md">${MD.render("```python\n" + t.code + "```")}</div>` : ""}
       </div>
+      ${t.kind === "pytest" ? `<div class="small muted">Ваши тесты (файл <code>test_app.py</code>):</div>` : ""}
       <textarea class="editor" id="code" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off">${esc(code)}</textarea>
       <div class="row mt">
-        <button class="btn primary" id="run">▶ Запустить тесты</button>
+        <button class="btn primary" id="run">${t.kind === "pytest" ? "▶ Запустить мои тесты" : "▶ Запустить тесты"}</button>
         ${t.hint ? `<button class="btn" id="hint">💡 Подсказка</button>` : ""}
         <button class="btn ghost" id="sol">Решение</button>
         <button class="btn ghost" id="reset">Сбросить</button>
@@ -589,9 +613,18 @@
       btn.disabled = true;
       out.innerHTML = `<div class="res">${RUNNER.ready ? "Выполняю…" : "Загружаю Python (первый раз до 20 секунд)…"}</div>`;
       try {
-        const r = await RUNNER.run(ta.value, t.tests, () => { out.innerHTML = `<div class="res">Выполняю…</div>`; });
-        renderResult(out, r);
-        const passed = !r.error && r.tests.every((x) => x.ok);
+        const onStart = () => { out.innerHTML = `<div class="res">${t.kind === "pytest" ? "Гоняю тесты на коде и на мутантах…" : "Выполняю…"}</div>`; };
+        let r, passed;
+        if (t.kind === "pytest") {
+          if (!RUNNER.ready) out.innerHTML = `<div class="res">Загружаю Python и pytest (первый раз до 30 секунд)…</div>`;
+          r = await RUNNER.runPytest(t.code, ta.value, t.mutants, onStart);
+          renderPytestResult(out, r, t);
+          passed = !r.error && r.tests.length > 0 && r.tests.every((x) => x.ok) && r.mutants.length === t.mutants.length && r.mutants.every((m) => m.killed);
+        } else {
+          r = await RUNNER.run(ta.value, t.tests, onStart);
+          renderResult(out, r);
+          passed = !r.error && r.tests.every((x) => x.ok);
+        }
         onResult(passed, r);
       } catch (err) {
         out.innerHTML = `<div class="res fail"><b>Ошибка</b><pre>${esc(err.message)}</pre></div>`;
@@ -623,9 +656,34 @@
     out.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
+  function renderPytestResult(out, r, t) {
+    let html = "";
+    if (r.error) html += `<div class="res fail"><b>Тесты не запустились</b><pre>${esc(r.error)}</pre></div>`;
+    else {
+      const ok = r.tests.filter((x) => x.ok).length;
+      const allOk = ok === r.tests.length;
+      html += `<div class="res ${allOk ? "ok" : "fail"}"><b>Шаг 1. Нормальный код: ${allOk ? `✅ тесты прошли (${r.tests.length})` : `❌ прошло ${ok} из ${r.tests.length}`}</b>
+        ${allOk ? "" : `<div class="small">На правильном коде тесты должны быть зелёными. Значит, ошибка в самом тесте: проверьте ожидаемые значения.</div>`}</div>`;
+      html += r.tests.map((x) => `<div class="res ${x.ok ? "ok" : "fail"}">${x.ok ? "✓" : "✗"} <code>${esc(x.name)}</code>
+        ${x.ok ? "" : `<pre>${esc(x.msg)}</pre>`}</div>`).join("");
+      if (allOk) {
+        const killed = r.mutants.filter((m) => m.killed).length;
+        const all = killed === r.mutants.length;
+        html += `<div class="res ${all ? "ok" : "fail"}"><b>Шаг 2. Мутанты: поймано ${killed} из ${r.mutants.length}</b>
+          <div class="small">${all ? "🎉 Ваши тесты ловят все подложенные баги. Задача решена." : "Выживший мутант означает баг, который ваши тесты бы пропустили в прод. Добавьте проверку, которая на нём упадёт."}</div></div>`;
+        html += r.mutants.map((m) => `<div class="res ${m.killed ? "ok" : "fail"}">${m.killed ? "💀 пойман" : "🧟 выжил"}: ${esc(m.desc)}
+          ${m.killed && m.by.length ? `<div class="small muted">упал тест: ${esc(m.by.join(", "))}</div>` : ""}</div>`).join("");
+      }
+    }
+    if (r.stdout && r.error) html += `<div class="res"><b>Вывод pytest</b><pre>${esc(r.stdout)}</pre></div>`;
+    out.innerHTML = html;
+    out.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
   function viewTask(id) {
     const t = TBY[id];
     if (!t) return go("#/tasks");
+    taskKind = t.kind;
     setTab("tasks");
     setHeader("Задача", true);
     const st = S().tasks[id] || (S().tasks[id] = { solved: false, attempts: 0, code: t.starter, usedSolution: false });

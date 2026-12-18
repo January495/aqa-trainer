@@ -346,3 +346,194 @@ def pytest_runtest_makereport(item, call):
 - [ ] `pytest_sessionstart`
 - [ ] `pytest_collection`
 > В нём доступен отчёт о результате каждого этапа теста.
+
+# Урок: Продвинутые фикстуры: params, monkeypatch, встроенные, порядок
+## Параметризация фикстуры
+`parametrize` размножает тест. А если нужно размножить **все тесты, которые используют фикстуру**? Параметризуем саму фикстуру:
+```python
+@pytest.fixture(params=["admin", "manager", "viewer"])
+def user(request, make_user):
+    return make_user(role=request.param)
+
+def test_dashboard_opens(user, dashboard):   # запустится 3 раза
+    dashboard.open_as(user)
+```
+`request.param` это текущее значение. Любой тест, который просит `user`, автоматически прогонится для трёх ролей.
+
+**Косвенная параметризация** (`indirect=True`) передаёт значения из `parametrize` внутрь фикстуры:
+```python
+@pytest.mark.parametrize("user", ["admin", "viewer"], indirect=True)
+def test_reports_access(user): ...
+```
+Удобно, когда только части тестов нужен свой набор значений.
+
+## monkeypatch: временная подмена
+Нужно проверить поведение при другой переменной окружения или подменить функцию, которая ходит во внешний сервис. `monkeypatch` подменяет и **автоматически откатывает** после теста:
+```python
+def test_uses_stage(monkeypatch):
+    monkeypatch.setenv("ENV", "stage")
+    assert load_settings().base_url.startswith("https://stage")
+
+def test_payment_gateway_down(monkeypatch):
+    def fake_charge(*args, **kwargs):
+        raise TimeoutError("gateway timeout")
+    monkeypatch.setattr("shop.payments.charge", fake_charge)
+    assert checkout(order).status == "payment_failed"
+```
+Ещё: `monkeypatch.delenv`, `monkeypatch.setitem(dict, key, value)`, `monkeypatch.chdir(path)`. Главное преимущество перед ручной подменой: даже если тест упадёт, всё вернётся как было, и следующий тест не пострадает.
+
+## Встроенные фикстуры
+```python
+def test_report_file(tmp_path):
+    path = tmp_path / "report.csv"       # уникальная временная папка для теста
+    export_report(path)
+    assert path.read_text().startswith("id,")
+
+def test_prints_warning(capsys):
+    warn("disk low")
+    assert "disk low" in capsys.readouterr().out   # перехват print
+
+def test_logs_error(caplog):
+    process_bad_input()
+    assert "invalid input" in caplog.text           # перехват logging
+
+def test_info(request):
+    print(request.node.name)                        # имя текущего теста
+```
+И `pytestconfig` для доступа к опциям командной строки. pytest-playwright добавляет `page`, `context`, `browser`, `browser_name`, `playwright`.
+
+## Порядок создания и очистки
+1. pytest строит граф зависимостей фикстур.
+2. Сначала создаются фикстуры с **более широким scope** (session раньше function), затем по зависимостям.
+3. Teardown идёт в **обратном** порядке: последним создан, первым убран.
+```python
+@pytest.fixture(scope="session")
+def api(): ...                 # 1. создаётся первым, убирается последним
+
+@pytest.fixture
+def user(api): ...             # 2.
+
+@pytest.fixture
+def order(api, user): ...      # 3. создаётся последним, убирается первым
+```
+Это логично: заказ удаляется раньше пользователя, пользователь раньше закрытия клиента.
+
+Важная деталь: если упал **setup** фикстуры, тест помечается как **error**, а не failed. Это сигнал, что сломалась подготовка (стенд, данные), а не проверяемая логика. Если `yield` неудобен, очистку регистрируют через `request.addfinalizer(func)`.
+
+?? Что делает `@pytest.fixture(params=["a", "b"])`?
+- [ ] Передаёт два аргумента в одну фикстуру
+- [x] Каждый тест, использующий фикстуру, запустится для каждого значения
+- [ ] Пропускает тесты с параметрами
+- [ ] Создаёт две фикстуры с разными именами
+> Текущее значение доступно через `request.param`.
+
+?? Главное преимущество monkeypatch перед ручной подменой атрибута?
+- [ ] Он быстрее
+- [x] Он автоматически откатывает изменения после теста, даже если тест упал
+- [ ] Он работает только с переменными окружения
+- [ ] Он делает подмену постоянной
+> Так подмена не протекает в другие тесты.
+
+?? Какая встроенная фикстура даёт уникальную временную папку для теста?
+- [ ] `capsys`
+- [x] `tmp_path`
+- [ ] `request`
+- [ ] `monkeypatch`
+> Папка своя для каждого теста, pytest удаляет старые автоматически.
+
+?? Если упал setup фикстуры, какой статус получит тест?
+- [ ] failed
+- [x] error
+- [ ] skipped
+- [ ] passed
+> error означает проблему подготовки, а не проверяемой логики.
+
+?? В каком порядке выполняется teardown фикстур?
+- [ ] В порядке создания
+- [x] В обратном порядке создания
+- [ ] Случайно
+- [ ] По алфавиту
+> Последней созданная фикстура убирается первой.
+
+# Урок: Отчёты: Allure, шаги и вложения
+## Зачем отчёт
+Консольный вывод pytest удобен вам, но не менеджеру, не разработчику, который разбирает падение, и не вам через месяц. Хороший отчёт отвечает на три вопроса: **что упало, почему, и это новое или давнее**.
+
+## Allure
+```bash
+pip install allure-pytest
+pytest --alluredir=allure-results
+allure serve allure-results        # открыть отчёт локально
+```
+
+## Шаги
+Тест в отчёте превращается в читаемый сценарий:
+```python
+import allure
+
+@allure.step("Логин под {email}")
+def login(page, email, password):
+    ...
+
+def test_checkout(page, user):
+    login(page, user.email, "secret")
+    with allure.step("Добавить товар в корзину"):
+        page.get_by_role("button", name="В корзину").click()
+    with allure.step("Оформить заказ"):
+        ...
+```
+Падение сразу видно на конкретном шаге, а не «где-то в 50 строках».
+
+## Вложения
+Самое ценное при разборе падений: скриншоты, трейсы Playwright, логи, запросы и ответы API.
+```python
+allure.attach(page.screenshot(), name="screenshot", attachment_type=allure.attachment_type.PNG)
+allure.attach(json.dumps(resp.json(), ensure_ascii=False, indent=2),
+              name="response", attachment_type=allure.attachment_type.JSON)
+allure.attach.file("trace.zip", name="trace")
+```
+Обычно это делают в хуке `pytest_runtest_makereport` при падении и в API-клиенте для каждого запроса.
+
+## Метаданные
+```python
+@allure.feature("Оплата")
+@allure.story("Оплата картой")
+@allure.severity(allure.severity_level.CRITICAL)
+@allure.link("https://jira/BUG-123", name="BUG-123")
+def test_card_payment(): ...
+```
+Отчёт можно фильтровать по фичам и критичности, а падения раскладываются по **категориям** (продуктовый баг, проблема теста, проблема окружения).
+
+## Отчётность для команды и менеджмента
+- Отчёт публикуется из CI на постоянный адрес, ссылка приходит в PR и в чат.
+- **История**: Allure показывает тренд и то, что тест «моргает» (флаки).
+- Для менеджмента не нужен список из 2000 тестов. Нужен дашборд трендов: процент прохождения, flaky rate, длительность прогона, покрытие критичных сценариев, найденные дефекты.
+- Уведомления только с полезной сводкой: «3 новых падения в оплате, ссылка на отчёт», а не спам на каждый прогон.
+
+?? Что даёт `@allure.step` в тестах?
+- [ ] Ускоряет тест
+- [x] Превращает тест в читаемый сценарий шагов, падение видно на конкретном шаге
+- [ ] Пропускает шаги
+- [ ] Запускает шаги параллельно
+> Шаги помогают быстро понять, где именно упал тест.
+
+?? Какие вложения наиболее полезны при разборе упавшего UI-теста?
+- [ ] Исходники всего проекта
+- [x] Скриншот, трейс Playwright, логи и запросы к API
+- [ ] Список установленных пакетов
+- [ ] Ничего, достаточно названия теста
+> Они позволяют понять причину без перезапуска.
+
+?? Что нужно менеджменту от отчётности автотестов?
+- [ ] Полный список всех тестов
+- [x] Тренды: прохождение, флаки, длительность, покрытие критичного
+- [ ] Логи каждого теста
+- [ ] Скриншоты всех шагов
+> Менеджменту нужны тенденции для решений.
+
+?? Как Allure помогает находить флаки-тесты?
+- [ ] Автоматически их чинит
+- [x] Показывает историю прогонов, где видно, что тест то проходит, то падает
+- [ ] Удаляет нестабильные тесты
+- [ ] Запускает их повторно
+> История и тренды делают нестабильность заметной.

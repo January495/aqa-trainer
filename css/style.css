@@ -117,3 +117,4 @@ input.search, select { width: 100%; background: var(--bg3); border: 1px solid va
 .center { text-align: center; }
 .mt { margin-top: 12px; } .mb0 { margin-bottom: 0; }
 [data-mc]:disabled, [data-q]:disabled { opacity: 1; color: var(--text); }
+.lesson-link { display: flex; justify-content: flex-start; text-align: left; text-decoration: none; color: var(--accent); width: 100%; white-space: normal; }

@@ -2,6 +2,20 @@
 let pyodide = null;
 let runFn = null;
 let loading = null;
+let pytestFn = null;
+let pytestLoading = null;
+
+function ensurePytest() {
+  if (!pytestLoading) {
+    pytestLoading = (async () => {
+      await pyodide.loadPackage("pytest");
+      const src = await (await fetch(new URL("pytest_harness.py", import.meta.url))).text();
+      pyodide.runPython(src);
+      pytestFn = pyodide.globals.get("__aqa_pytest");
+    })();
+  }
+  return pytestLoading;
+}
 
 function ensure(baseUrl) {
   if (!loading) {
@@ -72,6 +86,11 @@ self.onmessage = async (e) => {
     if (msg.type === "run") {
       self.postMessage({ type: "started", id: msg.id });
       const json = runFn(msg.code, pyodide.toPy(msg.tests));
+      self.postMessage({ type: "result", id: msg.id, result: JSON.parse(json) });
+    } else if (msg.type === "pytest") {
+      await ensurePytest();
+      self.postMessage({ type: "started", id: msg.id });
+      const json = pytestFn(msg.app, msg.code, JSON.stringify(msg.mutants));
       self.postMessage({ type: "result", id: msg.id, result: JSON.parse(json) });
     }
   } catch (err) {
