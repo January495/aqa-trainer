@@ -43,3 +43,45 @@ SELECT salary FROM (
 
 ## [S] Что такое оконные функции?
 Функции, которые считают значение по набору строк, связанных с текущей, не схлопывая их в одну: `ROW_NUMBER()`, `RANK()`, `LAG()`, `SUM() OVER (PARTITION BY ... ORDER BY ...)`. Пример: последний заказ каждого пользователя через `ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY created_at DESC) = 1`.
+
+## [J] Чем DELETE отличается от TRUNCATE и DROP?
+`DELETE FROM t WHERE ...` удаляет строки по условию, пишет каждую строку в журнал, срабатывают триггеры, можно откатить транзакцию. `TRUNCATE t` быстро очищает всю таблицу без условия, сбрасывает счётчики (в PostgreSQL тоже транзакционный). `DROP TABLE t` удаляет саму таблицу вместе со структурой.
+
+## [J] Что такое первичный и внешний ключ?
+Первичный ключ (PRIMARY KEY) уникально идентифицирует строку: уникален и не NULL. Может быть составным из нескольких колонок (например, `(order_id, product_id)` в таблице-связке). Внешний ключ (FOREIGN KEY) ссылается на первичный ключ другой таблицы и не даёт вставить ссылку на несуществующую запись.
+
+## [M] Чем UNION отличается от UNION ALL?
+`UNION` объединяет результаты двух запросов и убирает дубликаты (дороже, нужна сортировка или хеширование). `UNION ALL` оставляет все строки. Ограничения: одинаковое количество колонок и совместимые типы, имена колонок берутся из первого запроса.
+
+## [M] Что такое VIEW и чем она отличается от таблицы?
+Представление это сохранённый SELECT, который выглядит как таблица, но обычно не хранит данные: каждый раз выполняется исходный запрос. Удобно для сложных JOIN и ограничения доступа к колонкам. Материализованное представление (`MATERIALIZED VIEW`) хранит результат и обновляется отдельно.
+
+## [M] Как найти клиентов без заказов?
+```sql
+-- через LEFT JOIN
+SELECT c.* FROM clients c
+LEFT JOIN orders o ON o.client_id = c.id
+WHERE o.id IS NULL;
+
+-- через NOT EXISTS
+SELECT * FROM clients c
+WHERE NOT EXISTS (SELECT 1 FROM orders o WHERE o.client_id = c.id);
+```
+Осторожно с `NOT IN`: если в подзапросе есть NULL, запрос вернёт пустой результат.
+
+## [M] Как вывести сотрудника и имя его начальника из одной таблицы?
+SELF JOIN, то есть соединение таблицы с самой собой:
+```sql
+SELECT e.name AS employee, m.name AS manager
+FROM employees e
+LEFT JOIN employees m ON m.id = e.manager_id;
+```
+`LEFT JOIN`, чтобы не потерять сотрудников без начальника (директора).
+
+## [S] Как посчитать накопительную сумму заказов по клиенту и разницу с предыдущим заказом?
+```sql
+SELECT client_id, created_at, amount,
+       SUM(amount) OVER (PARTITION BY client_id ORDER BY created_at) AS running_total,
+       amount - LAG(amount) OVER (PARTITION BY client_id ORDER BY created_at) AS diff_prev
+FROM orders;
+```

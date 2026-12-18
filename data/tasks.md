@@ -508,3 +508,249 @@ import re
 
 def mask(text):
     return re.sub(r"(?i)(password=|token=|bearer )[^\s&]+", r"\1***", text)
+
+=== compose-word | Составить слово из букв другого | J
+Встречалась на собесах в RU-компаниях. Функция `can_compose(source, target)` возвращает `True`, если слово `target` можно составить из букв слова `source`. Каждую букву можно использовать не больше раз, чем она встречается в `source`. Регистр не важен.
+--- starter
+def can_compose(source, target):
+    pass
+--- tests
+can_compose("автоматизация", "тест") ==> False
+can_compose("автоматизация", "тома") ==> True
+can_compose("Playwright", "wrap") ==> True
+can_compose("aab", "aaa") ==> False
+can_compose("abc", "") ==> True
+--- hint
+`collections.Counter` умеет вычитать: `Counter(target) - Counter(source)` пуст, если букв хватает.
+--- solution
+from collections import Counter
+
+def can_compose(source, target):
+    return not (Counter(target.lower()) - Counter(source.lower()))
+
+=== lucky-ticket | Счастливый билет | J
+Классика RU-собесов. Билет из 6 цифр счастливый, если сумма первых трёх цифр равна сумме последних трёх. Функция `is_lucky(ticket)` принимает строку или число (ведущие нули у числа теряются, дополните до 6 знаков) и возвращает `True` или `False`.
+--- starter
+def is_lucky(ticket):
+    pass
+--- tests
+is_lucky("123006") ==> True
+is_lucky("123456") ==> False
+is_lucky(1001) ==> True
+is_lucky("000000") ==> True
+--- hint
+`str(ticket).zfill(6)`.
+--- solution
+def is_lucky(ticket):
+    s = str(ticket).zfill(6)
+    return sum(map(int, s[:3])) == sum(map(int, s[3:]))
+
+=== password-check | Валидация пароля | J
+Функция `password_errors(pwd)` возвращает список нарушенных правил в таком порядке: `"length"` (меньше 8 символов), `"digit"` (нет цифры), `"upper"` (нет заглавной буквы), `"lower"` (нет строчной), `"space"` (есть пробел). Пустой список значит, что пароль валиден.
+--- starter
+def password_errors(pwd):
+    pass
+--- tests
+password_errors("Qwerty123") ==> []
+password_errors("qwerty") ==> ["length", "digit", "upper"]
+password_errors("QWERTY 12") ==> ["lower", "space"]
+password_errors("") ==> ["length", "digit", "upper", "lower"]
+--- solution
+def password_errors(pwd):
+    errors = []
+    if len(pwd) < 8:
+        errors.append("length")
+    if not any(c.isdigit() for c in pwd):
+        errors.append("digit")
+    if not any(c.isupper() for c in pwd):
+        errors.append("upper")
+    if not any(c.islower() for c in pwd):
+        errors.append("lower")
+    if " " in pwd:
+        errors.append("space")
+    return errors
+
+=== framed-word | Слово в рамке | J
+Задача с live-coding в RU-компании. Функция `frame(word, width, height)` возвращает список строк: рамка из `*` заданной ширины и высоты, слово стоит в средней строке по центру (используйте `str.center`, при нечётной высоте средняя строка это `height // 2`). Если слово не помещается, выбросьте `ValueError`.
+--- starter
+def frame(word, width, height):
+    pass
+--- tests
+frame("qa", 6, 3) ==> ["******", "* qa *", "******"]
+frame("hi", 7, 5) ==> ["*******", "*     *", "*  hi *", "*     *", "*******"]
+frame("toolong", 5, 3) ==> RAISES ValueError
+--- hint
+Внутренняя ширина `width - 2`, строка: `"*" + word.center(width - 2) + "*"`.
+--- solution
+def frame(word, width, height):
+    inner = width - 2
+    if len(word) > inner or height < 3:
+        raise ValueError("word does not fit")
+    lines = ["*" * width]
+    for i in range(1, height - 1):
+        text = word if i == height // 2 else ""
+        lines.append("*" + text.center(inner) + "*")
+    lines.append("*" * width)
+    return lines
+
+=== longest-run | Самая длинная серия одинаковых символов | M
+Функция `longest_run(s)` возвращает кортеж `(символ, длина)` для самой длинной подряд идущей серии одинаковых символов. При равенстве берётся первая серия. Для пустой строки верните `("", 0)`.
+--- starter
+def longest_run(s):
+    pass
+--- tests
+longest_run("aabbbcc") ==> ("b", 3)
+longest_run("abc") ==> ("a", 1)
+longest_run("") ==> ("", 0)
+longest_run("zzzxxxx") ==> ("x", 4)
+--- solution
+def longest_run(s):
+    best = ("", 0)
+    i = 0
+    while i < len(s):
+        j = i
+        while j < len(s) and s[j] == s[i]:
+            j += 1
+        if j - i > best[1]:
+            best = (s[i], j - i)
+        i = j
+    return best
+
+=== anagrams | Сгруппировать анаграммы | M
+Частая задача на coding-раундах big tech. Функция `group_anagrams(words)` группирует слова-анаграммы. Порядок групп соответствует первому появлению, внутри группы исходный порядок.
+--- starter
+def group_anagrams(words):
+    pass
+--- tests
+group_anagrams(["eat", "tea", "tan", "ate", "nat", "bat"]) ==> [["eat", "tea", "ate"], ["tan", "nat"], ["bat"]]
+group_anagrams([]) ==> []
+group_anagrams(["a"]) ==> [["a"]]
+--- hint
+Ключ группы: `"".join(sorted(word))`. Словарь сохраняет порядок вставки.
+--- solution
+def group_anagrams(words):
+    groups = {}
+    for w in words:
+        groups.setdefault("".join(sorted(w)), []).append(w)
+    return list(groups.values())
+
+=== rotate | Циклический сдвиг массива | M
+Функция `rotate(items, k)` сдвигает список вправо на `k` позиций и возвращает новый список. `k` может быть больше длины и отрицательным (сдвиг влево).
+--- starter
+def rotate(items, k):
+    pass
+--- tests
+rotate([1, 2, 3, 4, 5], 2) ==> [4, 5, 1, 2, 3]
+rotate([1, 2, 3], 4) ==> [3, 1, 2]
+rotate([1, 2, 3], -1) ==> [2, 3, 1]
+rotate([], 3) ==> []
+--- hint
+`k % len(items)` и два среза. Не забудьте пустой список.
+--- solution
+def rotate(items, k):
+    if not items:
+        return []
+    k %= len(items)
+    return items[-k:] + items[:-k] if k else items[:]
+
+=== binary-search | Бинарный поиск | M
+Функция `search(nums, target)` ищет `target` в отсортированном списке и возвращает индекс или `-1`. Сложность должна быть O(log n), без `list.index` и `in`.
+--- starter
+def search(nums, target):
+    pass
+--- tests
+search([1, 3, 5, 7, 9, 11], 7) ==> 3
+search([1, 3, 5], 4) ==> -1
+search([], 1) ==> -1
+search([2], 2) ==> 0
+search([1, 2, 3, 4, 5, 6, 7, 8], 1) ==> 0
+--- solution
+def search(nums, target):
+    lo, hi = 0, len(nums) - 1
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        if nums[mid] == target:
+            return mid
+        if nums[mid] < target:
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return -1
+
+=== gas-station | Заправки по кругу (Amazon) | S
+Задача из DSA-раунда Amazon SDET II (LeetCode 134). По кругу стоят заправки: `gas[i]` топлива можно взять на станции `i`, `cost[i]` нужно, чтобы доехать до следующей. Бак изначально пуст. Верните индекс станции, с которой можно проехать полный круг, или `-1`. Если ответ есть, он единственный.
+--- starter
+def can_complete_circuit(gas, cost):
+    pass
+--- tests
+can_complete_circuit([1, 2, 3, 4, 5], [3, 4, 5, 1, 2]) ==> 3
+can_complete_circuit([2, 3, 4], [3, 4, 3]) ==> -1
+can_complete_circuit([5], [4]) ==> 0
+can_complete_circuit([3, 1, 1], [1, 2, 2]) ==> 0
+--- hint
+Если суммарного топлива меньше суммарной стоимости, ответа нет. Иначе идите жадно: если бак ушёл в минус на станции i, старт точно после i.
+--- solution
+def can_complete_circuit(gas, cost):
+    if sum(gas) < sum(cost):
+        return -1
+    start, tank = 0, 0
+    for i in range(len(gas)):
+        tank += gas[i] - cost[i]
+        if tank < 0:
+            start, tank = i + 1, 0
+    return start
+
+=== zigzag | Зигзаг-преобразование (Amazon) | S
+Тоже из раунда Amazon SDET II (LeetCode 6). Строку записывают зигзагом в `rows` строк и читают построчно. Для `"PAYPALISHIRING"` и 3 строк:
+```text
+P   A   H   N
+A P L S I I G
+Y   I   R
+```
+Результат: `"PAHNAPLSIIGYIR"`. Напишите `convert(s, rows)`.
+--- starter
+def convert(s, rows):
+    pass
+--- tests
+convert("PAYPALISHIRING", 3) ==> "PAHNAPLSIIGYIR"
+convert("PAYPALISHIRING", 4) ==> "PINALSIGYAHRPI"
+convert("A", 1) ==> "A"
+convert("AB", 1) ==> "AB"
+--- hint
+Идите по строке, кладите символ в текущую строку, меняйте направление на первой и последней строке.
+--- solution
+def convert(s, rows):
+    if rows == 1 or rows >= len(s):
+        return s
+    lines = [""] * rows
+    row, step = 0, 1
+    for ch in s:
+        lines[row] += ch
+        if row == 0:
+            step = 1
+        elif row == rows - 1:
+            step = -1
+        row += step
+    return "".join(lines)
+
+=== merge-intervals | Объединить интервалы времени | S
+Популярная задача на собесах в big tech. Дан список окон обслуживания стенда `[start, end]`. Функция `merge(intervals)` объединяет пересекающиеся и соприкасающиеся интервалы и возвращает их отсортированными.
+--- starter
+def merge(intervals):
+    pass
+--- tests
+merge([[1, 3], [2, 6], [8, 10], [15, 18]]) ==> [[1, 6], [8, 10], [15, 18]]
+merge([[1, 4], [4, 5]]) ==> [[1, 5]]
+merge([[5, 7], [1, 2]]) ==> [[1, 2], [5, 7]]
+merge([]) ==> []
+--- hint
+Отсортировать по началу и идти одним проходом, расширяя последний интервал.
+--- solution
+def merge(intervals):
+    out = []
+    for s, e in sorted(intervals):
+        if out and s <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], e)
+        else:
+            out.append([s, e])
+    return out

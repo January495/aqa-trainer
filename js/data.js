@@ -8,8 +8,10 @@
     { id: "api", title: "API и HTTP", icon: "🔌" },
     { id: "framework", title: "Архитектура фреймворка", icon: "🏗️" },
     { id: "cicd", title: "CI/CD, Docker, Git", icon: "⚙️" },
+    { id: "network", title: "Сеть, Linux, архитектура", icon: "🌐" },
     { id: "sql", title: "SQL", icon: "🗄️" },
     { id: "lead", title: "Процессы и лидерство", icon: "🧭" },
+    { id: "faang", title: "FAANG и big tech", icon: "🏢" },
   ];
   const LEVELS = [
     { id: "J", title: "Junior" },
