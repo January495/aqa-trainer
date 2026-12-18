@@ -179,6 +179,36 @@
     if (retry) retry.onclick = () => { quizState = null; viewLesson(id); };
   }
 
+
+  // ---------- Режимы: Anki или тест с 4 вариантами ----------
+  function modeSwitch() {
+    const m = S().settings.mode || "anki";
+    return `<div class="seg" id="modeSeg">
+      <button data-mode="anki" class="${m === "anki" ? "on" : ""}">🃏 Anki: вспомнить</button>
+      <button data-mode="quiz" class="${m === "quiz" ? "on" : ""}">🔘 Тест: 4 варианта</button>
+    </div>`;
+  }
+  function bindModeSwitch(rerender) {
+    $app.querySelectorAll("[data-mode]").forEach((b) => b.onclick = () => { S().settings.mode = b.dataset.mode; STORE.save(); rerender(); });
+  }
+  const isQuiz = (q) => S().settings.mode === "quiz" && q.mc;
+  const mcCache = {};
+  function mcOptions(q) {
+    if (!mcCache[q.id]) mcCache[q.id] = STORE.shuffle([{ t: q.mc.right, ok: true }, ...q.mc.wrong.map((t) => ({ t, ok: false }))]);
+    return mcCache[q.id];
+  }
+  function mcHtml(q, chosen) {
+    const opts = mcOptions(q);
+    return `<div style="display:grid;gap:8px;margin-top:6px">${opts.map((o, i) => {
+      let style = "";
+      if (chosen !== undefined && chosen !== null) {
+        if (o.ok) style = "border-color:var(--good);background:rgba(61,220,151,.15)";
+        else if (i === chosen) style = "border-color:var(--bad);background:rgba(255,93,108,.15)";
+      }
+      return `<button class="btn" style="justify-content:flex-start;text-align:left;font-weight:500;${style}" data-mc="${i}" ${chosen !== undefined && chosen !== null ? "disabled" : ""}>${MD.render(o.t).replace(/^<p>|<\/p>$/g, "")}</button>`;
+    }).join("")}</div>`;
+  }
+
   // ---------- Учить ----------
   function viewLearn() {
     setTab("learn");
@@ -192,6 +222,7 @@
     const chipsL = LEVELS.map((l) => `<button class="chip ${st.levels.includes(l.id) ? "on" : ""}" data-l="${l.id}">${l.title}</button>`).join("");
     const all = groupStats(Q);
     $app.innerHTML = `
+      ${modeSwitch()}
       <div class="card">
         <div class="grid2">
           <div class="stat"><b>${due.length}</b><span>к повторению</span></div>
@@ -223,6 +254,7 @@
     $app.querySelectorAll("[data-g]").forEach((b) => b.onclick = () => { toggleIn(st.groups, b.dataset.g); STORE.save(); viewLearn(); });
     $app.querySelectorAll("[data-l]").forEach((b) => b.onclick = () => { toggleIn(st.levels, b.dataset.l); STORE.save(); viewLearn(); });
     $app.querySelector("#favOnly").onclick = () => { st.favOnly = !st.favOnly; STORE.save(); viewLearn(); };
+    bindModeSwitch(viewLearn);
     $app.querySelector("#npd").onchange = (e) => { st.newPerDay = +e.target.value; STORE.save(); viewLearn(); };
     const startBtn = $app.querySelector("#start");
     if (startBtn) startBtn.onclick = () => startSession([...due, ...fresh.slice(0, newQuota)]);
@@ -239,7 +271,7 @@
   }
 
   function startSession(qs) {
-    session = { queue: qs.map((q) => q.id), idx: 0, shown: false, answered: 0, again: 0 };
+    session = { queue: qs.map((q) => q.id), idx: 0, shown: false, answered: 0, again: 0, chosen: null };
     viewLearn();
   }
 
@@ -288,12 +320,19 @@
       <div class="progress-line"><i style="width:${pct}%"></i></div>
       <div class="card flash">
         ${cardBody(q, session.shown)}
+        ${isQuiz(q) ? mcHtml(q, session.chosen) : ""}
         <div style="flex:1"></div>
-        ${session.shown ? `
+        ${isQuiz(q) ? (session.chosen === null ? "" : `<div class="row mt"><b>${mcOptions(q)[session.chosen].ok ? "✅ Верно" : "❌ Неверно"}</b></div>
+          <div class="grades" style="grid-template-columns:repeat(${mcOptions(q)[session.chosen].ok ? 2 : 1},1fr)">
+            ${mcOptions(q)[session.chosen].ok
+              ? `<button class="g2" data-grade="2">Дальше<small>${STORE.previewInterval(id, 2)}</small></button><button class="g3" data-grade="3">Было легко<small>${STORE.previewInterval(id, 3)}</small></button>`
+              : `<button class="g0" data-grade="0">Дальше<small>повторим через ${STORE.previewInterval(id, 0)}</small></button>`}
+          </div>`) : session.shown ? `
           <div class="grades">
             ${["Не знаю", "Трудно", "Хорошо", "Легко"].map((t, g) => `<button class="g${g}" data-grade="${g}">${t}<small>${STORE.previewInterval(id, g)}</small></button>`).join("")}
           </div>` : `<button class="btn primary block mt" id="show">Показать ответ</button>`}
       </div>
+      ${S().settings.mode === "quiz" && !q.mc ? `<p class="small muted">У этого вопроса нет вариантов ответа, он показан в режиме Anki.</p>` : ""}
       <div class="row">
         <button class="btn sm ghost" data-act="snooze">⏸ Отложить</button>
         <button class="btn sm ghost" id="skip">Пропустить</button>
@@ -302,6 +341,7 @@
       ${snoozeMenu(id)}`;
     const show = $app.querySelector("#show");
     if (show) show.onclick = () => { session.shown = true; viewFlash(); };
+    $app.querySelectorAll("[data-mc]").forEach((b) => b.onclick = () => { session.chosen = +b.dataset.mc; session.shown = true; viewFlash(); });
     $app.querySelectorAll("[data-grade]").forEach((b) => b.onclick = () => {
       const g = +b.dataset.grade;
       STORE.answer(id, g);
@@ -318,6 +358,7 @@
   function nextCard() {
     session.idx++;
     session.shown = false;
+    session.chosen = null;
     viewLearn();
   }
 
@@ -645,6 +686,8 @@
         <h3>Количество вопросов</h3>
         <div class="chips">${[5, 10, 15, 20].map((n) => `<button class="chip ${ivCfg.count === n ? "on" : ""}" data-n="${n}">${n}</button>`).join("")}</div>
         <div class="chips"><button class="chip ${ivCfg.withTask ? "on" : ""}" id="wt">🐍 + задачка на Python</button></div>
+        <h3>Формат ответов</h3>
+        ${modeSwitch()}
         <button class="btn primary block mt" id="go">Начать собеседование</button>
         <p class="small muted">Вопросы выбираются с уклоном в ваши слабые места. Ответьте вслух или про себя, затем откройте эталон и честно оцените ответ. Результаты попадут в прогресс.</p>
       </div>
@@ -653,10 +696,11 @@
     $app.querySelectorAll("[data-g]").forEach((b) => b.onclick = () => { toggleIn(ivCfg.groups, b.dataset.g); viewInterview(); });
     $app.querySelectorAll("[data-n]").forEach((b) => b.onclick = () => { ivCfg.count = +b.dataset.n; viewInterview(); });
     $app.querySelector("#wt").onclick = () => { ivCfg.withTask = !ivCfg.withTask; viewInterview(); };
+    bindModeSwitch(viewInterview);
     $app.querySelector("#go").onclick = () => {
       const p = pickInterview();
       if (!p.questions.length) return toast("Нет вопросов под такой фильтр");
-      iv = { ...p, level: ivCfg.level, idx: 0, shown: false, grades: {}, stage: "q", start: Date.now(), taskPassed: false, taskCode: null };
+      iv = { ...p, level: ivCfg.level, idx: 0, shown: false, chosen: null, grades: {}, stage: "q", start: Date.now(), taskPassed: false, taskCode: null };
       if (p.task) RUNNER.warmup();
       viewInterview();
     };
@@ -691,8 +735,10 @@
       <div class="progress-line"><i style="width:${(iv.idx / total) * 100}%"></i></div>
       <div class="card flash">
         ${cardBody(q, iv.shown)}
+        ${isQuiz(q) ? mcHtml(q, iv.chosen) : ""}
         <div style="flex:1"></div>
-        ${iv.shown ? `<div class="grades" style="grid-template-columns:repeat(3,1fr)">
+        ${isQuiz(q) ? (iv.chosen === null ? "" : `<div class="row mt"><b>${mcOptions(q)[iv.chosen].ok ? "✅ Верно" : "❌ Неверно"}</b></div>
+          <button class="btn primary block mt" data-s="${mcOptions(q)[iv.chosen].ok ? 1 : 0}">Следующий вопрос</button>`) : iv.shown ? `<div class="grades" style="grid-template-columns:repeat(3,1fr)">
             <button class="g0" data-s="0">Не знал</button>
             <button class="g1" data-s="0.5">Частично</button>
             <button class="g2" data-s="1">Знал</button>
@@ -702,10 +748,12 @@
     startTimer();
     const show = $app.querySelector("#show");
     if (show) show.onclick = () => { iv.shown = true; viewIvQuestion(); };
+    $app.querySelectorAll("[data-mc]").forEach((b) => b.onclick = () => { iv.chosen = +b.dataset.mc; iv.shown = true; viewIvQuestion(); });
     $app.querySelectorAll("[data-s]").forEach((b) => b.onclick = () => {
       iv.grades[id] = +b.dataset.s;
       iv.idx++;
       iv.shown = false;
+      iv.chosen = null;
       if (iv.idx >= iv.questions.length) iv.stage = iv.task ? "task" : "done";
       if (iv.stage === "done") finishInterview();
       viewInterview();

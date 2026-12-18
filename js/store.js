@@ -12,7 +12,7 @@
     academy: {},     // lessonId -> { best: 0..1, passed, last }
     interviews: [],  // история собеседований
     days: {},        // "YYYY-MM-DD" -> число ответов
-    settings: { groups: [], levels: [], favOnly: false, newPerDay: 15 },
+    settings: { groups: [], levels: [], favOnly: false, newPerDay: 15, mode: "anki" },
     daily: { date: "", newCount: 0 },
   });
 

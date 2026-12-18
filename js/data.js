@@ -37,10 +37,15 @@
         cur = { group, level: m[1], q: m[2].trim(), a: [] };
         continue;
       }
+      if (cur && !inFence && line.startsWith("?= ")) { cur.right = line.slice(3).trim(); continue; }
+      if (cur && !inFence && line.startsWith("?- ")) { (cur.wrong = cur.wrong || []).push(line.slice(3).trim()); continue; }
       if (cur) cur.a.push(line);
     }
     if (cur) out.push(cur);
-    return out.map((x) => ({ ...x, a: x.a.join("\n").trim(), id: group + "-" + hash(x.q) }));
+    return out.map((x) => ({
+      group: x.group, level: x.level, q: x.q, a: x.a.join("\n").trim(), id: group + "-" + hash(x.q),
+      mc: x.right && x.wrong && x.wrong.length >= 3 ? { right: x.right, wrong: x.wrong.slice(0, 3) } : null,
+    }));
   }
 
   function parseTasks(text) {
