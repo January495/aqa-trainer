@@ -9,6 +9,7 @@
     fav: {},         // id -> true
     snoozed: {},     // id -> timestamp до которого карточка отложена
     tasks: {},       // id -> { solved, attempts, code }
+    academy: {},     // lessonId -> { best: 0..1, passed, last }
     interviews: [],  // история собеседований
     days: {},        // "YYYY-MM-DD" -> число ответов
     settings: { groups: [], levels: [], favOnly: false, newPerDay: 15 },
@@ -170,6 +171,13 @@
     return { due, fresh, newQuota: newLeftToday() };
   }
 
+  function lessonResult(id, score) {
+    const prev = state.academy[id] || { best: 0, passed: false };
+    state.academy[id] = { best: Math.max(prev.best, score), passed: prev.passed || score >= 0.75, last: Date.now() };
+    markActivity();
+    save();
+  }
+
   function exportJSON() { return JSON.stringify(state, null, 1); }
   function importJSON(text) {
     const data = JSON.parse(text);
@@ -181,7 +189,7 @@
 
   window.STORE = {
     get state() { return state; }, save, answer, interviewGrade, previewInterval, mastery, masteryClass,
-    isSnoozed, snooze, unsnooze, toggleFav, buildQueue, newLeftToday, streak, markActivity, shuffle,
+    isSnoozed, snooze, lessonResult, unsnooze, toggleFav, buildQueue, newLeftToday, streak, markActivity, shuffle,
     exportJSON, importJSON, reset, today,
   };
 })();

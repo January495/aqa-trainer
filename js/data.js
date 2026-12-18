@@ -67,6 +67,36 @@
     }));
   }
 
+  // Академия: "# Урок: Название", тело урока, затем вопросы "?? текст", варианты "- [ ]"/"- [x]", пояснение "> ..."
+  function parseAcademy(text, group) {
+    const lessons = [];
+    let cur = null, inFence = false, quiz = null;
+    for (const line of text.replace(/\r/g, "").split("\n")) {
+      if (line.startsWith("```")) inFence = !inFence;
+      const head = !inFence && line.match(/^# Урок: (.+)$/);
+      if (head) {
+        cur = { group, title: head[1].trim(), body: [], quiz: [] };
+        lessons.push(cur);
+        quiz = null;
+        continue;
+      }
+      if (!cur) continue;
+      const q = !inFence && line.match(/^\?\? (.+)$/);
+      if (q) { quiz = { q: q[1].trim(), options: [], explain: [] }; cur.quiz.push(quiz); continue; }
+      if (quiz) {
+        const opt = line.match(/^- \[( |x)\] (.+)$/);
+        if (opt) { quiz.options.push({ text: opt[2].trim(), ok: opt[1] === "x" }); continue; }
+        if (line.startsWith("> ")) { quiz.explain.push(line.slice(2)); continue; }
+        continue;
+      }
+      cur.body.push(line);
+    }
+    return lessons.map((l) => ({
+      id: "a-" + group + "-" + hash(l.title), group: l.group, title: l.title, body: l.body.join("\n").trim(),
+      quiz: l.quiz.map((x) => ({ ...x, explain: x.explain.join(" ") })),
+    }));
+  }
+
   async function fetchText(url) {
     const r = await fetch(url, { cache: "no-cache" });
     if (!r.ok) throw new Error(url + ": " + r.status);
@@ -74,16 +104,18 @@
   }
 
   async function load() {
-    const [qTexts, tTexts, tasksText] = await Promise.all([
+    const [qTexts, tTexts, tasksText, aTexts] = await Promise.all([
       Promise.all(GROUPS.map((g) => fetchText(`data/questions/${g.id}.md`))),
       Promise.all(GROUPS.map((g) => fetchText(`data/theory/${g.id}.md`).catch(() => ""))),
       fetchText("data/tasks.md"),
+      Promise.all(GROUPS.map((g) => fetchText(`data/academy/${g.id}.md`).catch(() => ""))),
     ]);
+    const academy = GROUPS.flatMap((g, i) => parseAcademy(aTexts[i], g.id));
     const questions = GROUPS.flatMap((g, i) => parseQuestions(qTexts[i], g.id));
     const theory = Object.fromEntries(GROUPS.map((g, i) => [g.id, tTexts[i]]));
     const tasks = parseTasks(tasksText);
-    return { questions, theory, tasks };
+    return { questions, theory, tasks, academy };
   }
 
-  window.DATA = { GROUPS, LEVELS, load, parseQuestions, parseTasks };
+  window.DATA = { GROUPS, LEVELS, load, parseQuestions, parseTasks, parseAcademy };
 })();

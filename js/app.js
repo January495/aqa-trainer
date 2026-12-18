@@ -8,7 +8,7 @@
   const groupById = Object.fromEntries(GROUPS.map((g) => [g.id, g]));
   const levelTitle = Object.fromEntries(LEVELS.map((l) => [l.id, l.title]));
 
-  let Q = [], QBY = {}, TASKS = [], TBY = {}, THEORY = {};
+  let Q = [], QBY = {}, TASKS = [], TBY = {}, THEORY = {}, ACAD = [], ABY = {};
   let session = null;   // сессия повторения
   let iv = null;        // текущее собеседование
   let topicTab = {};    // выбранная вкладка в теме
@@ -56,6 +56,127 @@
   function statsBar(st) {
     const t = st.total || 1;
     return bar([[st.good / t, "g"], [st.mid / t, "m"], [st.bad / t, "b"]]);
+  }
+
+
+  // ---------- Академия ----------
+  let quizState = null; // { id, answers: {qi: optionIndex}, order: [[...]] }
+
+  function lessonStatus(id) {
+    const r = S().academy[id];
+    if (!r) return { icon: "⬜", cls: "" };
+    if (r.passed) return { icon: "✅", cls: "good" };
+    return { icon: "🟡", cls: "mid" };
+  }
+
+  function moduleStats(gid) {
+    const ls = ACAD.filter((l) => l.group === gid);
+    const passed = ls.filter((l) => S().academy[l.id] && S().academy[l.id].passed).length;
+    return { total: ls.length, passed };
+  }
+
+  function viewAcademy() {
+    setTab("academy");
+    setHeader("Академия", false);
+    const total = ACAD.length;
+    const passed = ACAD.filter((l) => S().academy[l.id] && S().academy[l.id].passed).length;
+    const next = ACAD.find((l) => !(S().academy[l.id] && S().academy[l.id].passed));
+    $app.innerHTML = `
+      <div class="card">
+        <div class="spread"><h3 class="mb0">Пройдено уроков: ${passed} из ${total}</h3></div>
+        <div class="mt">${bar([[total ? passed / total : 0, "g"]])}</div>
+        <p class="small muted">Каждый урок объясняет тему простым языком с примерами. В конце урока короткий тест: урок засчитывается от 75% правильных ответов.</p>
+        ${next ? `<a class="btn primary block" href="#/lesson/${next.id}">${passed ? "Продолжить" : "Начать"}: ${esc(next.title)}</a>` : `<p>🎉 Все уроки пройдены!</p>`}
+      </div>
+      ${GROUPS.map((g) => {
+        const st = moduleStats(g.id);
+        if (!st.total) return `<div class="card" style="opacity:.55"><div class="spread"><h3 class="mb0">${g.icon} ${g.title}</h3><span class="small muted">скоро</span></div></div>`;
+        return `<a class="card" href="#/module/${g.id}" style="display:block;color:inherit">
+          <div class="spread"><h3 class="mb0">${g.icon} ${g.title}</h3><span class="muted small">${st.passed}/${st.total}</span></div>
+          <div class="mt">${bar([[st.passed / st.total, "g"]])}</div>
+        </a>`;
+      }).join("")}`;
+  }
+
+  function viewModule(gid) {
+    const g = groupById[gid];
+    if (!g) return go("#/academy");
+    setTab("academy");
+    setHeader(`${g.icon} ${g.title}`, true);
+    const ls = ACAD.filter((l) => l.group === gid);
+    $app.innerHTML = `<div class="card">${ls.map((l, i) => {
+      const st = lessonStatus(l.id);
+      const r = S().academy[l.id];
+      return `<a class="list-item" href="#/lesson/${l.id}">
+        <span>${st.icon}</span>
+        <span class="grow">${i + 1}. ${esc(l.title)}<br><span class="small muted">${l.quiz.length} вопр. в тесте${r ? ` · лучший результат ${Math.round(r.best * 100)}%` : ""}</span></span>
+      </a>`;
+    }).join("")}</div>
+    <a class="btn block" href="#/topic/${gid}">Карточки по этой теме</a>`;
+  }
+
+  function viewLesson(id) {
+    const l = ABY[id];
+    if (!l) return go("#/academy");
+    setTab("academy");
+    const ls = ACAD.filter((x) => x.group === l.group);
+    const idx = ls.indexOf(l);
+    setHeader(`Урок ${idx + 1} из ${ls.length}`, true);
+    if (!quizState || quizState.id !== id) {
+      quizState = { id, answers: {}, order: l.quiz.map((q) => STORE.shuffle(q.options.map((_, i) => i))) };
+    }
+    const qs = quizState;
+    const answered = Object.keys(qs.answers).length;
+    const correct = l.quiz.filter((q, qi) => qs.answers[qi] !== undefined && q.options[qs.answers[qi]].ok).length;
+    const finished = answered === l.quiz.length && l.quiz.length > 0;
+    const nextLesson = ls[idx + 1];
+    const quizHtml = l.quiz.map((q, qi) => {
+      const chosen = qs.answers[qi];
+      return `<div class="card">
+        <div class="small muted">Вопрос ${qi + 1} из ${l.quiz.length}</div>
+        <div style="font-weight:600;margin:6px 0 10px">${MD.render(q.q).replace(/^<p>|<\/p>$/g, "")}</div>
+        <div style="display:grid;gap:8px">${qs.order[qi].map((oi) => {
+          const o = q.options[oi];
+          let style = "";
+          if (chosen !== undefined) {
+            if (o.ok) style = "border-color:var(--good);background:rgba(61,220,151,.15)";
+            else if (oi === chosen) style = "border-color:var(--bad);background:rgba(255,93,108,.15)";
+          }
+          return `<button class="btn" style="justify-content:flex-start;text-align:left;font-weight:500;${style}" data-q="${qi}" data-o="${oi}" ${chosen !== undefined ? "disabled" : ""}>${MD.render(o.text).replace(/^<p>|<\/p>$/g, "")}</button>`;
+        }).join("")}</div>
+        ${chosen !== undefined ? `<div class="md small mt">${q.options[chosen].ok ? "✅ Верно." : "❌ Неверно."} ${MD.render(q.explain).replace(/^<p>|<\/p>$/g, "")}</div>` : ""}
+      </div>`;
+    }).join("");
+    $app.innerHTML = `
+      <div class="card">
+        <div class="small muted">${groupById[l.group].icon} ${groupById[l.group].title}</div>
+        <h2>${esc(l.title)}</h2>
+        <div class="md">${MD.render(l.body)}</div>
+      </div>
+      ${l.quiz.length ? `<h3 style="margin:18px 4px 10px">🧩 Проверь себя</h3>${quizHtml}` : ""}
+      ${finished ? `<div class="card center">
+          <div class="big">${Math.round((correct / l.quiz.length) * 100)}%</div>
+          <p>${correct / l.quiz.length >= 0.75 ? "Урок пройден!" : "Нужно 75%, чтобы засчитать урок. Перечитайте и попробуйте снова."}</p>
+          <div class="row" style="justify-content:center">
+            <button class="btn" id="retry">Пройти тест заново</button>
+            ${nextLesson ? `<a class="btn primary" href="#/lesson/${nextLesson.id}">Следующий урок →</a>` : `<a class="btn primary" href="#/module/${l.group}">К списку уроков</a>`}
+          </div>
+        </div>` : ""}
+      ${!l.quiz.length && nextLesson ? `<a class="btn primary block" href="#/lesson/${nextLesson.id}">Следующий урок →</a>` : ""}`;
+    $app.querySelectorAll("[data-q]").forEach((b) => b.onclick = () => {
+      const qi = +b.dataset.q;
+      qs.answers[qi] = +b.dataset.o;
+      const y = window.scrollY;
+      const nowAnswered = Object.keys(qs.answers).length;
+      if (nowAnswered === l.quiz.length) {
+        const c = l.quiz.filter((q, i) => q.options[qs.answers[i]].ok).length;
+        STORE.lessonResult(id, c / l.quiz.length);
+      }
+      viewLesson(id);
+      window.scrollTo(0, y);
+    });
+    const retry = $app.querySelector("#retry");
+    if (retry) retry.onclick = () => { quizState = null; viewLesson(id); };
   }
 
   // ---------- Учить ----------
@@ -690,7 +811,9 @@
         <div class="stat"><b>${all.seen}/${all.total}</b><span>вопросов изучено</span></div>
         <div class="stat"><b>${all.avg === null ? "—" : Math.round(all.avg * 100) + "%"}</b><span>средняя уверенность</span></div>
         <div class="stat"><b>${solved}/${TASKS.length}</b><span>задач решено</span></div>
+        <div class="stat"><b>${ACAD.filter((l) => S().academy[l.id] && S().academy[l.id].passed).length}/${ACAD.length}</b><span>уроков академии</span></div>
         <div class="stat"><b>${ivs.length ? Math.round(ivs[ivs.length - 1].score * 100) + "%" : "—"}</b><span>последний собес</span></div>
+        <div class="stat"><b>${STORE.streak()}</b><span>дней подряд</span></div>
       </div>
       <div class="card">
         <h3>Где вы плаваете</h3>
@@ -750,6 +873,9 @@
     const h = location.hash || "#/learn";
     const [, name, arg] = h.split("/");
     switch (name) {
+      case "academy": return viewAcademy();
+      case "module": return viewModule(arg);
+      case "lesson": return viewLesson(arg);
       case "learn": return viewLearn();
       case "topics": return viewTopics();
       case "topic": return viewTopic(arg);
@@ -766,7 +892,8 @@
   window.addEventListener("hashchange", () => { route(); window.scrollTo(0, 0); });
 
   DATA.load().then((d) => {
-    Q = d.questions; TASKS = d.tasks; THEORY = d.theory;
+    Q = d.questions; TASKS = d.tasks; THEORY = d.theory; ACAD = d.academy;
+    ABY = Object.fromEntries(ACAD.map((l) => [l.id, l]));
     QBY = Object.fromEntries(Q.map((q) => [q.id, q]));
     TBY = Object.fromEntries(TASKS.map((t) => [t.id, t]));
     route();
